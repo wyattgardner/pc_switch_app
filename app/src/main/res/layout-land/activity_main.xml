@@ -71,6 +71,13 @@
                 android:textSize="@dimen/field_text" />
 
             <TextView
+                android:id="@+id/text_board_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="@dimen/status_text"
+                tools:text="Board: answering · 85 ms" />
+
+            <TextView
                 android:id="@+id/text_profile_name"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -113,6 +120,26 @@
                 android:text="Force shutdown"
                 android:textColor="@color/black"
                 android:textSize="@dimen/action_text" />
+
+            <Button
+                android:id="@+id/btn_fr"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/action_height"
+                android:layout_marginTop="@dimen/content_spacing"
+                android:backgroundTint="@color/accent"
+                android:text="Force restart"
+                android:textColor="@color/black"
+                android:textSize="@dimen/action_text" />
+
+            <Button
+                android:id="@+id/btn_rb"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/secondary_height"
+                android:layout_marginTop="@dimen/content_spacing"
+                android:backgroundTint="@color/accent"
+                android:text="Restart board"
+                android:textColor="@color/black"
+                android:textSize="@dimen/secondary_text" />
 
         </LinearLayout>
 

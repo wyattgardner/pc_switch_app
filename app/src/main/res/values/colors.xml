@@ -5,5 +5,11 @@
     <color name="accent">#81D4FA</color>
     <!-- Darker accent, worn until the board reports the queued command has run -->
     <color name="accent_queued">#039BE5</color>
+    <!-- Darkest accent, worn while the relay is held and the command is being carried out -->
+    <color name="accent_running">#01579B</color>
+    <!-- Board status line: answering, not answering, not known yet -->
+    <color name="status_up">#2E7D32</color>
+    <color name="status_down">#C62828</color>
+    <color name="status_unknown">#808080</color>
     <color name="profile_inactive">#808080</color>
 </resources>

@@ -38,19 +38,24 @@ private const val TOAST_GAP_MILLIS = 500L
 // Roughly how long Toast.LENGTH_SHORT stays up. Past this there is nothing on screen to replace,
 // so a result can be shown straight away instead of waiting its turn behind a toast that is gone.
 private const val TOAST_VISIBLE_MILLIS = 2000L
-// A little over the round trip, since the first packet across a tailnet can pay for a handshake
-// before the connection is up. This is also how long a button sits faded when nothing answers.
-private const val CONNECT_TIMEOUT_MILLIS = 3000
+// Each connect attempt, in order. Over a tailnet the first packet after the phone has been idle can
+// sit behind a WireGuard handshake or Android waking the Tailscale service, which outlasted the old
+// single 3 s attempt; those requests never reached the proxy at all. Retrying is safe because
+// nothing is sent until a connect succeeds, so a retry can never press the button twice.
+private val CONNECT_ATTEMPTS_MILLIS = intArrayOf(3000, 5000)
 // The board answers before it touches the relay, so this only ever covers the round trip
 private const val READ_TIMEOUT_MILLIS = 2000
-// A queued command only starts once the relay is free, and a force shutdown ahead of it holds the
-// relay for seconds, so waiting for the board's start notice gets a far longer timeout than the ack
-private const val QUEUED_TIMEOUT_MILLIS = 30000
+// Everything after the first reply waits on the relay: a queued command starts once the one ahead
+// lets go (a force shutdown holds it 7 s, then 1 s of gap), and done comes once ours lets go
+private const val FOLLOW_TIMEOUT_MILLIS = 30000
+// How often the board status line asks the board to answer while the app is in front. Doubles as
+// keeping the tailnet path awake, so the first tap does not pay for waking it.
+private const val PROBE_INTERVAL_MILLIS = 10000L
 // How faded an action button goes while its command is in flight
 private const val HALF_TONE_ALPHA = 0.5f
 
 // What an action button is currently doing, which is also what colour it wears
-private enum class ButtonState { IDLE, PENDING, QUEUED }
+private enum class ButtonState { IDLE, PENDING, QUEUED, RUNNING }
 
 fun createJsonPacket(message : String ) : String
 {
@@ -59,22 +64,66 @@ fun createJsonPacket(message : String ) : String
     return jsonData.toString()
 }
 
-// onResult fires once for most commands. A queued one reports twice, "queued" as soon as the
-// board takes it and then a terminal result once the board says it has run.
-fun sendPackage(IP_address : String, port : Int, message : String, onResult: (Boolean, String?) -> Unit = { _, _ -> })
+// Connects with CONNECT_ATTEMPTS_MILLIS, a fresh socket per attempt since a failed connect leaves
+// a socket unusable. Only a dead path is retried, a refusal means the host is up and will not change.
+fun connectSocket(IP_address : String, port : Int) : Socket
+{
+    var last : Exception? = null
+
+    for (timeout in CONNECT_ATTEMPTS_MILLIS)
+    {
+        val socket = Socket()
+        try
+        {
+            socket.connect(InetSocketAddress(IP_address, port), timeout)
+            return socket
+        }
+        catch (e: java.net.SocketTimeoutException)
+        {
+            println("Connect attempt timed out after $timeout ms")
+            last = e
+        }
+        catch (e: java.net.NoRouteToHostException)
+        {
+            println("No route on connect attempt: ${e.message}")
+            last = e
+        }
+        catch (e: java.net.ConnectException)
+        {
+            val unreachable = e.message?.contains("EHOSTUNREACH") == true ||
+                              e.message?.contains("ENETUNREACH") == true
+            if (!unreachable)
+            {
+                socket.close()
+                throw e
+            }
+            println("Unreachable on connect attempt: ${e.message}")
+            last = e
+        }
+        socket.close()
+    }
+
+    throw last ?: java.net.SocketTimeoutException("connect")
+}
+
+// onUpdate reports a command's progress, possibly several times:
+//   "queued"  the board took it but another command holds the relay
+//   "started" the relay is moving now (ack, or running after queued)
+//   "done"    the relay has let go, the last update for a command that ran
+// or once with why it failed: "refused", "timeout", "noreply", "full", "error", "reset", "lost".
+// Boards older than the done notice close after ack or running, which reads as done.
+fun sendPackage(IP_address : String, port : Int, message : String, onUpdate: (String) -> Unit = { })
 {
     Thread {
         val jsonPacket = createJsonPacket(message)
 
-        val socket = Socket()
-        var connected = false
-        var awaiting_done = false
+        var socket : Socket? = null
+        var answered = false
+        var started = false
 
         try
         {
-            val socketAddress = InetSocketAddress(IP_address, port)
-            socket.connect(socketAddress, CONNECT_TIMEOUT_MILLIS)
-            connected = true
+            socket = connectSocket(IP_address, port)
             socket.soTimeout = READ_TIMEOUT_MILLIS
 
             val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
@@ -85,97 +134,150 @@ fun sendPackage(IP_address : String, port : Int, message : String, onResult: (Bo
             println("Sent successfully: $jsonPacket")
 
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-            val response = reader.readLine()
 
-            if (response == null)
+            while (true)
             {
-                // The board always answers before it touches the relay, so a silent close means
-                // the request did not land. Reporting it as sent would be a guess dressed as a fact.
-                println("Closed without answering")
-                onResult(false, "noreply")
-            }
-            else
-            {
-                val status = JSONObject(response).optString("response")
+                val line = reader.readLine()
 
-                if (status == "queued")
+                if (line == null)
                 {
-                    // The board holds this connection open until the command ahead of ours has
-                    // released the relay, then tells us ours is starting
-                    onResult(true, "queued")
-                    awaiting_done = true
-
-                    socket.soTimeout = QUEUED_TIMEOUT_MILLIS
-                    val started = reader.readLine()
-
-                    if (started == null)
+                    // The board always answers before it touches the relay, so a silent close
+                    // before any answer means the request did not land
+                    if (!answered)
                     {
-                        println("Board closed before the queued command ran")
-                        onResult(false, "lost")
+                        println("Closed without answering")
+                        onUpdate("noreply")
+                    }
+                    else if (started)
+                    {
+                        onUpdate("done")
                     }
                     else
                     {
-                        val running = JSONObject(started).optString("response")
-                        onResult(running == "running", running)
+                        println("Board closed before the queued command ran")
+                        onUpdate("lost")
                     }
+                    break
                 }
-                else
+
+                answered = true
+                socket.soTimeout = FOLLOW_TIMEOUT_MILLIS
+                val status = JSONObject(line).optString("response")
+
+                when (status)
                 {
-                    onResult(status == "ack", status)
+                    "queued" -> onUpdate("queued")
+                    "ack", "running" ->
+                    {
+                        started = true
+                        onUpdate("started")
+                    }
+                    "done" ->
+                    {
+                        onUpdate("done")
+                        break
+                    }
+                    else ->
+                    {
+                        onUpdate(if (status == "full") "full" else "error")
+                        break
+                    }
                 }
             }
         }
         catch (e: java.net.NoRouteToHostException)
         {
             println("No route to board: ${e.message}")
-            onResult(false, "timeout")
+            onUpdate("timeout")
         }
         catch (e: java.net.ConnectException)
         {
-            // Android funnels several connect errnos into ConnectException. Nothing at the address
-            // reads as a timeout to the user, the same as no answer, so only a real refusal (a live
-            // host with nothing listening on that port) gets called refused. The errno is logged
-            // either way, since that is the part worth knowing when something is actually wrong.
+            // connectSocket only lets a real refusal through, a live host with nothing listening on
+            // that port. Every other connect errno has already been retried and reads as a timeout.
             val unreachable = e.message?.contains("EHOSTUNREACH") == true ||
                               e.message?.contains("ENETUNREACH") == true
 
             println("Connect failed: ${e.message}")
-            onResult(false, if (unreachable) "timeout" else "refused")
+            onUpdate(if (unreachable) "timeout" else "refused")
         }
         catch (e: java.net.SocketTimeoutException)
         {
-            if (awaiting_done)
+            when
             {
-                println("Queued command never reported back: ${e.message}")
-                onResult(false, "lost")
+                // Once the relay has moved the command happened, a missing done only means we
+                // stopped hearing about it
+                started -> onUpdate("done")
+                answered ->
+                {
+                    println("Queued command never reported back: ${e.message}")
+                    onUpdate("lost")
+                }
+                socket != null ->
+                {
+                    // Connected but the board never answered. On a relayed path this is more often
+                    // a slow link than a dead board, but either way the command is not confirmed.
+                    println("Connected but no reply: ${e.message}")
+                    onUpdate("noreply")
+                }
+                else ->
+                {
+                    println("Timed out: ${e.message}")
+                    onUpdate("timeout")
+                }
             }
-            else if (connected)
-            {
-                // Connected but the board never answered. On a relayed path this is more often a
-                // slow link than a dead board, but either way the command is not confirmed.
-                println("Connected but no reply: ${e.message}")
-                onResult(false, "noreply")
-            }
-            else
-            {
-                println("Timed out: ${e.message}")
-                onResult(false, "timeout")
-            }
-        }
-        catch (e: java.net.SocketException)
-        {
-            println("Connection reset: ${e.message}")
-            onResult(false, if (awaiting_done) "lost" else "reset")
         }
         catch (e: Exception)
         {
             println("Error during connect or transmission: ${e.message}")
-            onResult(false, if (awaiting_done) "lost" else "error")
+            onUpdate(when
+            {
+                started -> "done"
+                answered -> "lost"
+                e is java.net.SocketException -> "reset"
+                else -> "error"
+            })
         }
         finally
         {
-            socket.close()
+            socket?.close()
         }
+    }.start()
+}
+
+// Asks the board to answer without touching a relay, the same probe the proxy uses. "status" is not
+// a request the board knows, and the firmware answers an unknown request with error straight away
+// from a branch that never queues. Any answer at all proves the board's loop is running; a bare
+// connect proves nothing, since the network stack accepts even when the loop has hung.
+fun probeBoard(IP_address : String, port : Int, onResult: (Boolean, Long) -> Unit)
+{
+    Thread {
+        val started = SystemClock.elapsedRealtime()
+        var socket : Socket? = null
+        var answered = false
+
+        try
+        {
+            socket = connectSocket(IP_address, port)
+            socket.soTimeout = READ_TIMEOUT_MILLIS
+
+            val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream()))
+            writer.write(createJsonPacket("status"))
+            writer.newLine()
+            writer.flush()
+
+            val line = BufferedReader(InputStreamReader(socket.getInputStream())).readLine()
+            answered = line != null && JSONObject(line).has("response")
+        }
+        catch (e: Exception)
+        {
+            println("Board probe failed: ${e.message}")
+        }
+        finally
+        {
+            socket?.close()
+        }
+
+        onResult(answered, SystemClock.elapsedRealtime() - started)
     }.start()
 }
 
@@ -187,6 +289,10 @@ class MainActivity : AppCompatActivity()
     private val toast_handler = Handler(Looper.getMainLooper())
     private var toast_shown_at = 0L
     private val button_states = mutableMapOf<Int, ButtonState>()
+    private val probe_handler = Handler(Looper.getMainLooper())
+    private var probing = false
+    // Bumped whenever the address being probed changes, so a probe answering for the old one is dropped
+    private var probe_generation = 0
 
     private fun buttonState(button : Button) = button_states[button.id] ?: ButtonState.IDLE
 
@@ -196,8 +302,12 @@ class MainActivity : AppCompatActivity()
         button.backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this, when (state)
         {
             ButtonState.QUEUED -> R.color.accent_queued
+            ButtonState.RUNNING -> R.color.accent_running
             else -> R.color.accent
         }))
+        // Black text disappears into the darkest blue
+        button.setTextColor(ContextCompat.getColor(this,
+            if (state == ButtonState.RUNNING) R.color.white else R.color.black))
         // Half tone comes from the view's own alpha, not a translucent tint. backgroundTint is a
         // SRC_IN colour filter, which takes the tint's RGB but keeps the drawable's alpha, so an
         // alpha baked into the colour is thrown away and the button stays fully opaque.
@@ -241,6 +351,8 @@ class MainActivity : AppCompatActivity()
 
         val btn_on = findViewById<Button>(R.id.btn_on)
         val btn_fs = findViewById<Button>(R.id.btn_fs)
+        val btn_fr = findViewById<Button>(R.id.btn_fr)
+        val btn_rb = findViewById<Button>(R.id.btn_rb)
         val toggle_lan_wan = findViewById<ToggleButton>(R.id.toggle_lan_wan)
         val profile_grid = findViewById<GridLayout>(R.id.profile_grid)
 
@@ -262,12 +374,43 @@ class MainActivity : AppCompatActivity()
             sendCommand(btn_fs, "force_shutdown_pc", "Shutting down")
         }
 
+        btn_fr.setOnClickListener {
+            forceRestart(btn_fr)
+        }
+
+        // Like the proxy page, this one asks first: it is the one button that does something other
+        // than what the rest are about, it restarts the switch board and leaves the PC alone
+        btn_rb.setOnClickListener {
+            if (buttonState(btn_rb) != ButtonState.IDLE)
+            {
+                return@setOnClickListener
+            }
+
+            AlertDialog.Builder(this)
+                .setTitle("Restart board?")
+                .setMessage("This restarts the switch board itself, not the PC. The PC is left alone. Used to apply a main.py pushed over WebREPL.")
+                .setPositiveButton("Restart") { _, _ ->
+                    sendCommand(btn_rb, "reboot_board", "Restarting board")
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
         toggle_lan_wan.setOnClickListener {
             // LAN if it's changing from LAN to WAN
             // WAN if it's changing from WAN to LAN
             val network_mode_change = if (toggle_lan_wan.isChecked) "LAN" else "WAN"
             saveData(network_mode_change)
             loadData()
+            probeNow()
+        }
+
+        // A new address or port is a different board, so the old answer no longer applies
+        findViewById<EditText>(R.id.textIP).setOnFocusChangeListener { _, has_focus ->
+            if (!has_focus) probeNow()
+        }
+        findViewById<EditText>(R.id.textPort).setOnFocusChangeListener { _, has_focus ->
+            if (!has_focus) probeNow()
         }
 
         // Column count depends on the width the grid is given, so wait for layout
@@ -276,18 +419,99 @@ class MainActivity : AppCompatActivity()
         }
     }
 
+    override fun onResume()
+    {
+        super.onResume()
+
+        probing = true
+        probeNow()
+    }
+
     override fun onPause()
     {
         super.onPause()
 
+        probing = false
+        probe_handler.removeCallbacksAndMessages(null)
         saveData()
+    }
+
+    private fun currentTarget() : Pair<String, Int>
+    {
+        val ip_address = findViewById<EditText>(R.id.textIP).text.toString().trim()
+        val port_text = findViewById<EditText>(R.id.textPort).text.toString().trim()
+        val port = if (port_text.isEmpty()) 7776 else port_text.toIntOrNull() ?: 7776
+        return Pair(ip_address, port)
+    }
+
+    private fun showBoardStatus(text : String, color : Int)
+    {
+        val view = findViewById<TextView>(R.id.text_board_status)
+        view.text = text
+        view.setTextColor(ContextCompat.getColor(this, color))
+    }
+
+    // Starts a probe now and every PROBE_INTERVAL_MILLIS after, while the app is in front
+    private fun probeNow()
+    {
+        probe_handler.removeCallbacksAndMessages(null)
+        probe_generation++
+
+        if (!probing)
+        {
+            return
+        }
+
+        val (ip_address, port) = currentTarget()
+        if (ip_address.isEmpty())
+        {
+            showBoardStatus("Board: no address", R.color.status_unknown)
+            return
+        }
+
+        val generation = probe_generation
+        if (findViewById<TextView>(R.id.text_board_status).text.isEmpty())
+        {
+            showBoardStatus("Board: checking…", R.color.status_unknown)
+        }
+
+        probeBoard(ip_address, port) { answered, millis ->
+            runOnUiThread {
+                if (generation != probe_generation || !probing)
+                {
+                    return@runOnUiThread
+                }
+
+                if (answered)
+                {
+                    showBoardStatus("Board: answering · $millis ms", R.color.status_up)
+                }
+                else
+                {
+                    showBoardStatus("Board: not answering", R.color.status_down)
+                }
+
+                probe_handler.postDelayed({ probeNow() }, PROBE_INTERVAL_MILLIS)
+            }
+        }
     }
 
     private fun prefs() = getSharedPreferences("SharedPreferences", MODE_PRIVATE)
 
+    private fun failureMessage(reason : String) = when (reason)
+    {
+        "refused" -> "Connection refused"
+        "timeout" -> "Timed out"
+        "noreply" -> "No answer from board"
+        "lost" -> "Lost the board while queued"
+        "full" -> "Busy, command dropped"
+        else -> "Error sending command"
+    }
+
     // The button itself stands in for the old "Sending command..." toast. It goes half tone while
-    // the board has yet to answer and ignores presses until it comes back, so only the result of a
-    // command is ever toasted.
+    // the board has yet to answer, darkens while queued behind another command, goes darkest while
+    // the relay is held, and ignores presses until the board says the relay let go. Only the start
+    // of a command and failures are toasted.
     private fun sendCommand(button : Button, request : String, success_message : String)
     {
         if (buttonState(button) != ButtonState.IDLE)
@@ -295,31 +519,85 @@ class MainActivity : AppCompatActivity()
             return
         }
 
-        val ip_address = findViewById<EditText>(R.id.textIP).text.toString()
-        val port_text = findViewById<EditText>(R.id.textPort).text.toString().trim()
-        val port = if (port_text.isEmpty()) 7776 else port_text.toIntOrNull() ?: 7776
+        val (ip_address, port) = currentTarget()
 
         setButtonState(button, ButtonState.PENDING)
-        sendPackage(ip_address, port, request) { acked, reason ->
+        sendPackage(ip_address, port, request) { update ->
             runOnUiThread {
-                // A queued command is only half answered, the button darkens without a toast and
-                // waits for the board to report the command has actually run
-                if (reason == "queued")
+                when (update)
                 {
-                    setButtonState(button, ButtonState.QUEUED)
-                    return@runOnUiThread
+                    "queued" -> setButtonState(button, ButtonState.QUEUED)
+                    "started" ->
+                    {
+                        setButtonState(button, ButtonState.RUNNING)
+                        queueToast(success_message)
+                    }
+                    "done" -> setButtonState(button, ButtonState.IDLE)
+                    else ->
+                    {
+                        setButtonState(button, ButtonState.IDLE)
+                        queueToast(failureMessage(update))
+                    }
                 }
+            }
+        }
+    }
 
-                setButtonState(button, ButtonState.IDLE)
-                queueToast(when {
-                    acked -> success_message
-                    reason == "refused" -> "Connection refused"
-                    reason == "timeout" -> "Timed out"
-                    reason == "noreply" -> "No answer from board"
-                    reason == "lost" -> "Lost the board while queued"
-                    reason == "full" -> "Busy, command dropped"
-                    else -> "Error sending command"
-                })
+    // A force shutdown with a turn on queued straight behind it. The turn on is sent the moment the
+    // force shutdown starts, so the board queues it and runs it once the relay has let go and the
+    // board's gap after a force shutdown is over. The button stays dark until the turn on is done.
+    private fun forceRestart(button : Button)
+    {
+        if (buttonState(button) != ButtonState.IDLE)
+        {
+            return
+        }
+
+        val (ip_address, port) = currentTarget()
+        var turn_on_sent = false
+
+        setButtonState(button, ButtonState.PENDING)
+        sendPackage(ip_address, port, "force_shutdown_pc") { update ->
+            runOnUiThread {
+                when (update)
+                {
+                    "queued" -> if (!turn_on_sent) setButtonState(button, ButtonState.QUEUED)
+                    "started" ->
+                    {
+                        if (turn_on_sent)
+                        {
+                            return@runOnUiThread
+                        }
+                        turn_on_sent = true
+                        setButtonState(button, ButtonState.RUNNING)
+                        queueToast("Restarting")
+
+                        sendPackage(ip_address, port, "turn_pc_on") { on_update ->
+                            runOnUiThread {
+                                when (on_update)
+                                {
+                                    "queued", "started" -> setButtonState(button, ButtonState.RUNNING)
+                                    "done" -> setButtonState(button, ButtonState.IDLE)
+                                    else ->
+                                    {
+                                        setButtonState(button, ButtonState.IDLE)
+                                        queueToast("Shut down, but turn on failed: " + failureMessage(on_update))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // The force shutdown's own done is not the end, the turn on carries the button
+                    "done" -> if (!turn_on_sent) setButtonState(button, ButtonState.IDLE)
+                    else ->
+                    {
+                        if (!turn_on_sent)
+                        {
+                            setButtonState(button, ButtonState.IDLE)
+                            queueToast(failureMessage(update))
+                        }
+                    }
+                }
             }
         }
     }
@@ -433,6 +711,7 @@ class MainActivity : AppCompatActivity()
         prefs().edit().putInt("Active_Profile", id).apply()
         loadData()
         buildProfileTiles()
+        probeNow()
     }
 
     private fun addProfile()

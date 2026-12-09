@@ -20,8 +20,8 @@ android {
         minSdk = 27
         targetSdk = 34
         // MAJOR * 10000 + MINOR * 100 + PATCH
-        versionCode = 10304
-        versionName = "1.3.4"
+        versionCode = 10400
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
