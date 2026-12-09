@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -72,6 +73,11 @@
 
         <Button
             android:id="@+id/btn_on"
+            app:icon="@drawable/ic_power_on"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconSize="28dp"
+            app:iconTint="@color/black"
             android:layout_width="match_parent"
             android:layout_height="@dimen/action_height"
             android:layout_marginTop="@dimen/content_spacing"
@@ -82,6 +88,11 @@
 
         <Button
             android:id="@+id/btn_fs"
+            app:icon="@drawable/ic_force_shutdown"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconSize="28dp"
+            app:iconTint="@color/black"
             android:layout_width="match_parent"
             android:layout_height="@dimen/action_height"
             android:layout_marginTop="@dimen/content_spacing"
@@ -92,6 +103,11 @@
 
         <Button
             android:id="@+id/btn_fr"
+            app:icon="@drawable/ic_force_restart"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconSize="28dp"
+            app:iconTint="@color/black"
             android:layout_width="match_parent"
             android:layout_height="@dimen/action_height"
             android:layout_marginTop="@dimen/content_spacing"
@@ -102,6 +118,11 @@
 
         <Button
             android:id="@+id/btn_rb"
+            app:icon="@drawable/ic_restart_board"
+            app:iconGravity="textStart"
+            app:iconPadding="8dp"
+            app:iconSize="22dp"
+            app:iconTint="@color/black"
             android:layout_width="match_parent"
             android:layout_height="@dimen/secondary_height"
             android:layout_marginTop="@dimen/content_spacing"

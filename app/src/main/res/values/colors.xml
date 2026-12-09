@@ -3,10 +3,10 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="accent">#81D4FA</color>
-    <!-- Darker accent, worn until the board reports the queued command has run -->
-    <color name="accent_queued">#039BE5</color>
-    <!-- Darkest accent, worn while the relay is held and the command is being carried out -->
-    <color name="accent_running">#01579B</color>
+    <!-- Darkest accent, worn while the command waits behind another one -->
+    <color name="accent_queued">#01579B</color>
+    <!-- Darker accent, worn while the relay is held and the command is being carried out -->
+    <color name="accent_running">#039BE5</color>
     <!-- Board status line: answering, not answering, not known yet -->
     <color name="status_up">#2E7D32</color>
     <color name="status_down">#C62828</color>

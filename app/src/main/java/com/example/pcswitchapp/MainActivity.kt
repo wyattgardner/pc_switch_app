@@ -25,6 +25,7 @@ import android.widget.TextView
 import android.widget.ToggleButton
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import com.google.android.material.button.MaterialButton
 import java.net.InetSocketAddress
 import kotlin.math.max
 
@@ -305,9 +306,11 @@ class MainActivity : AppCompatActivity()
             ButtonState.RUNNING -> R.color.accent_running
             else -> R.color.accent
         }))
-        // Black text disappears into the darkest blue
-        button.setTextColor(ContextCompat.getColor(this,
-            if (state == ButtonState.RUNNING) R.color.white else R.color.black))
+        // Black text and icons disappear into the darkest blue
+        val foreground = ContextCompat.getColor(this,
+            if (state == ButtonState.QUEUED) R.color.white else R.color.black)
+        button.setTextColor(foreground)
+        (button as? MaterialButton)?.iconTint = ColorStateList.valueOf(foreground)
         // Half tone comes from the view's own alpha, not a translucent tint. backgroundTint is a
         // SRC_IN colour filter, which takes the tint's RGB but keeps the drawable's alpha, so an
         // alpha baked into the colour is thrown away and the button stays fully opaque.
@@ -509,7 +512,7 @@ class MainActivity : AppCompatActivity()
     }
 
     // The button itself stands in for the old "Sending command..." toast. It goes half tone while
-    // the board has yet to answer, darkens while queued behind another command, goes darkest while
+    // the board has yet to answer, goes darkest while queued behind another command, darkens while
     // the relay is held, and ignores presses until the board says the relay let go. Only the start
     // of a command and failures are toasted.
     private fun sendCommand(button : Button, request : String, success_message : String)

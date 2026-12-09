@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IEC 60417-5010 inside a dashed ring, as the proxy page's "Reboot board" button draws it -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:pathData="M12,4v7" android:strokeColor="@color/black" android:strokeWidth="2.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <path android:pathData="M7.5,6.6a7,7 0,1 0,9 0" android:strokeColor="@color/black" android:strokeWidth="2.2" android:strokeLineCap="round" android:fillColor="#00000000"/>
+    <!-- Android vectors have no stroke-dasharray, so the proxy's dashed ring (r=10.5) is drawn as 15 short arcs -->
+    <path android:pathData="M22.50,12.00A10.5,10.5 0,0 1,22.31,13.99" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M21.59,16.27A10.5,10.5 0,0 1,20.61,18.01" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M19.02,19.81A10.5,10.5 0,0 1,17.42,20.99" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M15.24,21.99A10.5,10.5 0,0 1,13.29,22.42" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M10.90,22.44A10.5,10.5 0,0 1,8.94,22.04" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M6.74,21.09A10.5,10.5 0,0 1,5.12,19.93" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M3.50,18.16A10.5,10.5 0,0 1,2.49,16.44" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M1.73,14.17A10.5,10.5 0,0 1,1.50,12.19" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M1.73,9.80A10.5,10.5 0,0 1,2.33,7.90" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M3.51,5.82A10.5,10.5 0,0 1,4.84,4.32" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M6.77,2.90A10.5,10.5 0,0 1,8.58,2.07" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M10.92,1.56A10.5,10.5 0,0 1,12.92,1.54" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M15.26,2.02A10.5,10.5 0,0 1,17.10,2.82" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M19.04,4.21A10.5,10.5 0,0 1,20.39,5.69" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+    <path android:pathData="M21.60,7.75A10.5,10.5 0,0 1,22.23,9.65" android:strokeColor="@color/black" android:strokeWidth="2.2" android:fillColor="#00000000"/>
+</vector>
